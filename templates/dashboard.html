@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DDoS Traffic Pattern Simulation System</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: #1e293b;
+            --text-main: #e2e8f0;
+            --text-muted: #94a3b8;
+            --accent-green: #22c55e;
+            --accent-red: #ef4444;
+            --accent-blue: #3b82f6;
+            --accent-orange: #f59e0b;
+        }
+
+        body {
+            font-family: 'Courier New', Courier, monospace; 
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #334155;
+            padding-bottom: 20px;
+            margin-bottom: 20px;
+        }
+
+        h1 { margin: 0; font-size: 1.5rem; letter-spacing: 1px; }
+        .live-indicator { font-size: 0.8rem; color: var(--accent-green); animation: pulse 2s infinite; }
+
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .card {
+            background-color: var(--card-bg);
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #334155;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5);
+        }
+
+        .card h3 { margin-top: 0; color: var(--text-muted); font-size: 0.9rem; text-transform: uppercase; }
+        .metric { font-size: 2.5rem; font-weight: bold; margin: 10px 0; }
+
+        .status-badge {
+            display: inline-block;
+            padding: 5px 15px;
+            border-radius: 4px;
+            font-weight: bold;
+            font-size: 1.2rem;
+            width: 100%;
+            text-align: center;
+            box-sizing: border-box;
+        }
+        .status-normal { background-color: rgba(34, 197, 94, 0.2); color: var(--accent-green); border: 1px solid var(--accent-green); }
+        .status-warning { background-color: rgba(245, 158, 11, 0.2); color: var(--accent-orange); border: 1px solid var(--accent-orange); animation: pulse 1s infinite; }
+
+        .chart-container { grid-column: span 2; height: 300px; }
+        .log-container { grid-column: span 1; height: 300px; overflow-y: auto; font-size: 0.85rem; }
+        
+        ul { list-style: none; padding: 0; }
+        li { padding: 5px 0; border-bottom: 1px solid #334155; }
+        .flagged-ip { color: var(--accent-orange); font-weight: bold; }
+
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <div>
+            <h1>🛡️ DASHBOARD</h1>
+            <small>Traffic Simulator</small>
+        </div>
+        <div class="live-indicator">● LIVE MONITORING</div>
+    </header>
+
+    <div class="dashboard-grid">
+        <div class="card">
+            <h3>Network Status</h3>
+            <div id="statusBox" class="status-badge status-normal">NORMAL</div>
+        </div>
+        <div class="card">
+            <h3>Current Load (RPS)</h3>
+            <div id="rpsMetric" class="metric" style="color: var(--accent-blue)">0</div>
+        </div>
+        <div class="card">
+            <h3>Threats Detected</h3>
+            <div id="blockedMetric" class="metric" style="color: var(--accent-orange)">0</div>
+        </div>
+    </div>
+
+    <div class="dashboard-grid">
+        <div class="card chart-container">
+            <h3>Traffic Pattern Analysis</h3>
+            <canvas id="trafficChart"></canvas>
+        </div>
+        <div class="card log-container">
+            <h3>⚠ Suspicious Activity Log</h3>
+            <ul id="blockedList"></ul>
+        </div>
+    </div>
+</div>
+
+<script>
+    Chart.defaults.color = '#94a3b8';
+    Chart.defaults.borderColor = '#334155';
+    
+    const ctx = document.getElementById('trafficChart').getContext('2d');
+    const chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [{
+                label: 'Requests/Sec',
+                data: [],
+                borderColor: '#3b82f6',
+                backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                borderWidth: 2,
+                tension: 0.3,
+                fill: true,
+                pointRadius: 0
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: { y: { beginAtZero: true, grid: { color: '#1e293b' } }, x: { grid: { display: false } } },
+            plugins: { legend: { display: false } },
+            animation: { duration: 0 } 
+        }
+    });
+
+    function fetchStats() {
+        fetch('/api/stats')
+        .then(response => response.json())
+        .then(data => {
+            chart.data.labels = data.history.map(h => h.time);
+            chart.data.datasets[0].data = data.history.map(h => h.rps);
+            chart.update();
+
+            const currentRPS = data.history.length > 0 ? data.history[data.history.length - 1].rps : 0;
+            document.getElementById('rpsMetric').innerText = currentRPS;
+            document.getElementById('blockedMetric').innerText = data.blocked_count;
+
+            const statusBox = document.getElementById('statusBox');
+            if (data.status === "UNDER ATTACK") {
+                statusBox.textContent = "⚠ HEAVY TRAFFIC DETECTED"; 
+                statusBox.className = "status-badge status-warning"; 
+                chart.data.datasets[0].borderColor = '#f59e0b'; 
+                chart.data.datasets[0].backgroundColor = 'rgba(245, 158, 11, 0.2)';
+            } else {
+                statusBox.textContent = "SECURE";
+                statusBox.className = "status-badge status-normal";
+                chart.data.datasets[0].borderColor = '#3b82f6';
+                chart.data.datasets[0].backgroundColor = 'rgba(59, 130, 246, 0.1)';
+            }
+
+            const list = document.getElementById('blockedList');
+            list.innerHTML = ""; 
+            if (data.total_blocked_ips.length === 0) {
+                list.innerHTML = "<li style='color: #475569; padding: 10px 0;'>No anomalies detected.</li>";
+            } else {
+                data.total_blocked_ips.forEach(ip => {
+                    const li = document.createElement('li');
+                    li.innerHTML = `<span class="flagged-ip">${ip}</span> <span style="float:right; color: #64748b; font-size: 0.7rem;">FLAGGED</span>`;
+                    list.appendChild(li);
+                });
+            }
+        });
+    }
+    setInterval(fetchStats, 1000);
+</script>
+</body>
+</html>
